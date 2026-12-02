@@ -938,6 +938,123 @@ paths:
           $ref: '#/components/responses/UnexpectedError'
       tags:
         - query
+  '/query_expansion/data_source/{dataSourceId}/config':
+    get:
+      operationId: getDataSourceQueryExpansionConfig
+      summary: Returns whether query expansion is enabled for a document data source.
+      description: |
+        Returns frontend-safe query-expansion capability metadata configured for the selected data source.
+        Concept Graphs owns semantic profiles/relations; TOP only exposes whether the data source has query expansion enabled.
+      parameters:
+        - name: dataSourceId
+          in: path
+          description: The ID of the data source.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Query-expansion capability metadata for the data source.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryExpansionEffectiveConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
+  '/query_expansion/profiles':
+    get:
+      operationId: getQueryExpansionProfiles
+      summary: Lists Concept Graphs query-expansion profiles.
+      description: Returns safe semantic query-expansion profile metadata from the backend-mediated Concept Graphs integration.
+      responses:
+        '200':
+          description: Available query-expansion profiles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QueryExpansionProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
+  '/query_expansion/profiles/{profileName}':
+    get:
+      operationId: getQueryExpansionProfile
+      summary: Returns Concept Graphs query-expansion profile metadata.
+      parameters:
+        - name: profileName
+          in: path
+          description: Query-expansion profile name.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Query-expansion profile metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryExpansionProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
+  '/query_expansion/data_source/{dataSourceId}':
+    post:
+      operationId: expandQueryForDataSource
+      summary: Generates Concept Graphs query-expansion candidates and TOP entity drafts for a document data source.
+      description: |
+        Backend-mediated query expansion. The frontend supplies only semantic/user choices and the selected Concept Graphs profile; backend injects server-side LLM settings and compiles TOP entity drafts using centralized TOP relation strategies.
+      parameters:
+        - name: dataSourceId
+          in: path
+          description: The ID of the document data source.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueryExpansionRequest'
+      responses:
+        '200':
+          description: Query-expansion response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryExpansionResponse'
+        '400':
+          description: Invalid query-expansion request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
   '/{organisationId}':
     summary: Represents an organisation.
     parameters:
@@ -3480,6 +3597,303 @@ components:
       required:
         - id
         - queryType
+    QueryExpansionEffectiveConfig:
+      description: |
+        Safe public query-expansion capability metadata effective for a document data source.
+        Concept Graphs owns semantic profiles/relations. TOP-specific relation strategies and executable query behavior are intentionally not exposed.
+      type: object
+      properties:
+        enabled:
+          description: Whether query expansion is enabled for this data source.
+          type: boolean
+          example: true
+        profile:
+          description: Deprecated legacy data-source profile reference. Profiles are selected by the caller and owned by Concept Graphs.
+          type: string
+          example: medical_de
+        relations:
+          description: Deprecated legacy effective relation metadata. Relation metadata is provided by Concept Graphs profiles.
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionRelation'
+      required:
+        - enabled
+    QueryExpansionRelation:
+      description: Semantic Concept Graphs query-expansion relation available for a data source.
+      type: object
+      properties:
+        id:
+          description: Stable semantic relation ID.
+          type: string
+          example: treated_by
+        label:
+          description: Human-readable relation label.
+          type: string
+          example: Treated by
+        description:
+          description: Human-readable relation description.
+          type: string
+          example: A diagnosis may be treated by a medication or procedure.
+        sourceCategories:
+          description: Profile category IDs allowed as relation sources.
+          type: array
+          items:
+            type: string
+          example:
+            - diagnosis
+        targetCategories:
+          description: Profile category IDs allowed as relation targets.
+          type: array
+          items:
+            type: string
+          example:
+            - medication
+            - procedure
+      required:
+        - id
+        - sourceCategories
+        - targetCategories
+    QueryExpansionProfileCategory:
+      description: Semantic category available in a Concept Graphs query-expansion profile.
+      type: object
+      properties:
+        id:
+          type: string
+          example: symptom
+        label:
+          description: Human-readable category label.
+          type: string
+          example: Symptom
+        description:
+          type: string
+      required:
+        - id
+        - label
+        - description
+    QueryExpansionProfile:
+      description: Safe semantic Concept Graphs query-expansion profile metadata.
+      type: object
+      properties:
+        name:
+          type: string
+          example: medical_de
+        languageName:
+          type: string
+          example: Deutsch
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionProfileCategory'
+        defaultCategories:
+          type: array
+          items:
+            type: string
+        defaultRelations:
+          description: Semantic relation IDs used by default when pre-populating query-expansion mappings.
+          type: array
+          items:
+            type: string
+          example:
+            - may_indicate
+            - treated_by
+            - investigated_by
+            - confirmed_by
+        relations:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionRelation'
+      required:
+        - name
+        - categories
+        - defaultCategories
+        - defaultRelations
+        - relations
+    QueryExpansionRelationMapping:
+      description: Frontend-selected semantic relation/category mapping used for query expansion.
+      type: object
+      properties:
+        relationId:
+          type: string
+          example: may_indicate
+        sourceCategoryIds:
+          type: array
+          items:
+            type: string
+          example:
+            - symptom
+        targetCategoryIds:
+          type: array
+          items:
+            type: string
+          example:
+            - diagnosis
+      required:
+        - relationId
+        - sourceCategoryIds
+        - targetCategoryIds
+    QueryExpansionRequest:
+      description: Frontend-safe query-expansion request. Backend validates the selected profile, injects allowed relation definitions and LLM settings, and compiles TOP entity drafts using centralized relation strategies.
+      type: object
+      properties:
+        term:
+          type: string
+          minLength: 1
+          example: Myokardinfarkt
+        sourceConceptId:
+          description: Existing TOP source concept ID used when generating TOP entity drafts.
+          type: string
+        profileName:
+          description: Concept Graphs query-expansion profile selected by the caller.
+          type: string
+          example: medical_de
+        language:
+          type: string
+          default: en
+          example: de
+        categories:
+          type: array
+          items:
+            type: string
+        relationMappings:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionRelationMapping'
+        limitPerCategory:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+      required:
+        - term
+        - profileName
+    QueryExpansionEvidence:
+      type: object
+      properties:
+        source:
+          type: string
+        matchedTerm:
+          type: string
+        score:
+          type: number
+          format: float
+        relation:
+          type: string
+        sourceId:
+          type: string
+        metadata:
+          type: object
+      required:
+        - source
+        - matchedTerm
+        - score
+    QueryExpansionCandidate:
+      type: object
+      properties:
+        term:
+          type: string
+        category:
+          type: string
+        status:
+          type: string
+          enum:
+            - grounded
+            - partially_grounded
+            - llm_only
+            - rejected
+        confidence:
+          type: number
+          format: float
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionEvidence'
+        rationale:
+          type: string
+      required:
+        - term
+        - category
+        - status
+        - confidence
+    QueryExpansionConcept:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        category:
+          type: string
+        terms:
+          type: array
+          items:
+            type: string
+        metadata:
+          type: object
+      required:
+        - id
+        - label
+        - category
+    QueryExpansionSemanticRelation:
+      type: object
+      properties:
+        sourceConceptId:
+          type: string
+        relation:
+          type: string
+        targetConceptId:
+          type: string
+        confidence:
+          type: number
+          format: float
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionEvidence'
+        metadata:
+          type: object
+      required:
+        - sourceConceptId
+        - relation
+        - targetConceptId
+    QueryExpansionGeneratedEntityDrafts:
+      description: TOP entity drafts compiled by the backend using centralized TOP query-expansion relation strategies.
+      type: object
+      properties:
+        singleConcepts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SingleConcept'
+        compositeConcepts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompositeConcept'
+    QueryExpansionResponse:
+      type: object
+      properties:
+        term:
+          type: string
+        language:
+          type: string
+        expansions:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/QueryExpansionCandidate'
+        concepts:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionConcept'
+        relations:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionSemanticRelation'
+        generatedEntityDrafts:
+          $ref: '#/components/schemas/QueryExpansionGeneratedEntityDrafts'
+      required:
+        - term
+        - language
+        - expansions
     ProjectionEntry:
       description: Single entry of a projection select list.
       type: object
@@ -4069,6 +4483,8 @@ tags:
     externalDocs:
       description: Find out more about queries
       url: 'https://github.com/Onto-Med/top-phenotypic-query'
+  - name: queryExpansion
+    description: Backend-mediated semantic query expansion and Concept Graphs profile metadata
   - name: document
     description: Everything about documents
   - name: phrase

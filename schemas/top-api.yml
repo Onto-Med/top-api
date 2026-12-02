@@ -63,10 +63,22 @@ paths:
       description: |
         Select one index or alias for every filter branch and page. Document IDs are scoped to this
         selection, not portable references. Returned references identify concrete originating indices.
-        Graph filters require unambiguous corpus context; an index is not a graph corpus identifier.
+        Graph filters require explicit, unambiguous corpusId context, separate from dataSource and index;
+        never infer corpus identity from either. This schema documents the requirement; backend
+        enforcement is pending. Ordinary document-only reads are unchanged.
       parameters:
         - $ref: '#/components/parameters/documentDataSource'
         - $ref: '#/components/parameters/documentIndex'
+        - name: corpusId
+          in: query
+          required: false
+          description: |
+            Graph corpus context, separate from dataSource and index. Required when filtering by
+            nonempty phraseIds, conceptClusterIds or phraseText; omit for document-only reads.
+            The corpus must unambiguously identify the graph context, not default to the source or index.
+          schema:
+            type: string
+            minLength: 1
         - name: name
           in: query
           description: Filter documents by name
@@ -160,10 +172,27 @@ paths:
     get:
       operationId: getSingleDocumentById
       summary: Returns a particular document
-      description: Use the document's original reference, not the current browsing selection or alias targets. Missing documents must not silently fall back to another index.
+      description: |
+        Use the document's original reference, not the current browsing selection or alias targets.
+        Missing documents must not silently fall back to another index. Graph-offset highlighting
+        through highlightConcepts requires explicit, unambiguous corpusId context, separate from
+        dataSource and index; never infer corpus identity from either. This schema documents the
+        requirement; backend enforcement is pending. Ordinary document reads and highlighting using
+        only caller-provided offsets are unchanged.
       parameters:
         - $ref: '#/components/parameters/documentDataSource'
         - $ref: '#/components/parameters/documentIndex'
+        - name: corpusId
+          in: query
+          required: false
+          description: |
+            Graph corpus context, separate from dataSource and index. Required for nonempty
+            highlightConcepts, which retrieves graph offsets. Not required for document-only reads
+            or highlighting using only caller-provided offsets. The corpus must unambiguously
+            identify the graph context, not default to the source or index.
+          schema:
+            type: string
+            minLength: 1
         - name: highlightConcepts
           in: query
           description: |
@@ -662,6 +691,36 @@ paths:
       responses:
         '202':
           description: Pipeline has been deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - conceptPipeline
+  '/concept_pipeline/{pipelineId}/input':
+    get:
+      operationId: getConceptGraphPipelineInput
+      summary: Returns the stored server input binding for a pipeline.
+      description: |
+        Returns only the persisted server input binding of the selected stored pipeline, not a
+        default configuration. A missing pipeline or unavailable, missing, malformed or non-server
+        binding returns 404. Never infer a binding from the pipeline ID or process name.
+        The response contains no configuration, name, language, credentials or transport settings.
+      parameters:
+        - name: pipelineId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The stored server input binding.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConceptGraphPipelineInput'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -2919,6 +2978,39 @@ components:
           $ref: '#/components/schemas/PipelineResponseStatus'
       required:
         - pipelineId
+    ConceptGraphPipelineInput:
+      description: |
+        Public stored server input binding only. All fields are required and nonblank; do not
+        silently trim or rewrite identities. Binding equality identifies the persisted selection,
+        not a snapshot or unchanged alias membership, pipeline completion or corpus readiness.
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          minLength: 1
+          enum:
+            - server
+        dataSourceId:
+          description: The persisted document data source ID.
+          type: string
+          minLength: 1
+          pattern: '\S'
+        index:
+          description: |
+            The persisted selected index or alias, not the concrete originating index of every
+            document. Exact document identity continues to use DocumentReference.
+          type: string
+          minLength: 1
+          pattern: '\S'
+      required:
+        - kind
+        - dataSourceId
+        - index
+      example:
+        kind: server
+        dataSourceId: clinical
+        index: reports-current
     ConceptGraphPipelineStatus:
       type: object
       properties:

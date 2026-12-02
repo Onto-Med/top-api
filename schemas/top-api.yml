@@ -2758,16 +2758,30 @@ components:
                 type: array
                 items:
                   title: NodeDocuments
+                  description: |
+                    A graph document with exactly one complete provenance variant. id remains the
+                    existing business/display ID, separate from the provenance documentId.
+                    Whitespace-only reference components must be rejected at runtime without
+                    silently trimming or rewriting identities.
                   type: object
                   properties:
                     id:
                       type: string
+                    reference:
+                      $ref: '#/components/schemas/DocumentReference'
+                    uploadReference:
+                      $ref: '#/components/schemas/UploadReference'
                     offsets:
                       type: array
                       items:
                         type: array
                         items:
                           type: integer
+                  oneOf:
+                    - required:
+                        - reference
+                    - required:
+                        - uploadReference
     ConceptGraphManagerStatus:
       type: object
       properties:
@@ -3579,6 +3593,21 @@ components:
         dataSourceId: example_data_source
         index: documents-000001
         documentId: doc-1
+    UploadReference:
+      description: |
+        Exact retained upload document identity. Both fields must be nonblank; whitespace-only
+        validation is a runtime obligation. Do not silently trim or rewrite identities.
+      type: object
+      properties:
+        uploadId:
+          type: string
+          minLength: 1
+        documentId:
+          type: string
+          minLength: 1
+      required:
+        - uploadId
+        - documentId
     Document:
       description: |
         A document shared by responses and import payloads. Responses must populate reference once

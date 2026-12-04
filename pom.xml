@@ -8,7 +8,7 @@
 	<version>0.15.0</version>
 	<description>REST API of the TOP framework</description>
 	<properties>
-		<java.version>21</java.version>
+		<java.version>25</java.version>
 		<maven.compiler.source>${java.version}</maven.compiler.source>
 		<maven.compiler.target>${java.version}</maven.compiler.target>
 		<maven.compiler.release>${java.version}</maven.compiler.release>
@@ -17,7 +17,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>3.5.9</version>
+		<version>3.5.13</version>
 		<relativePath/>
 	</parent>
 
@@ -49,7 +49,7 @@
 		<dependency>
 			<groupId>org.openapitools</groupId>
 			<artifactId>jackson-databind-nullable</artifactId>
-			<version>0.2.8</version>
+			<version>0.2.10</version>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -66,7 +66,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-source-plugin</artifactId>
-				<version>3.2.1</version>
+				<version>3.4.0</version>
 				<executions>
 					<execution>
 						<id>attach-sources</id>
@@ -120,6 +120,8 @@
 							<inputSpec>${project.basedir}/schemas/top-api.yml</inputSpec>
 							<generatorName>typescript-axios</generatorName>
 							<output>target/generated-sources/openapi/axios</output>
+							<gitUserId>Onto-Med</gitUserId>
+							<gitRepoId>top-api</gitRepoId>
 							<typeMappings>
 								<typeMapping>x-local-date-time=Date</typeMapping>
 								<typeMapping>DateTime=Date</typeMapping>
@@ -131,6 +133,7 @@
 								<npmName>@onto-med/top-api</npmName>
 								<npmRepository>https://npm.pkg.github.com</npmRepository>
 								<npmVersion>${project.version}</npmVersion>
+								<licenseName>MIT</licenseName>
 								<supportsES6>true</supportsES6>
 								<withInterfaces>true</withInterfaces>
 								<withoutPrefixEnums>true</withoutPrefixEnums>

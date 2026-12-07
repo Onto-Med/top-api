@@ -60,8 +60,25 @@ paths:
     get:
       operationId: getDocuments
       summary: Searches for documents.
+      description: |
+        Select one index or alias for every filter branch and page. Document IDs are scoped to this
+        selection, not portable references. Returned references identify concrete originating indices.
+        Graph filters require explicit, unambiguous corpusId context, separate from dataSource and index;
+        never infer corpus identity from either. This schema documents the requirement; backend
+        enforcement is pending. Ordinary document-only reads are unchanged.
       parameters:
         - $ref: '#/components/parameters/documentDataSource'
+        - $ref: '#/components/parameters/documentIndex'
+        - name: corpusId
+          in: query
+          required: false
+          description: |
+            Graph corpus context, separate from dataSource and index. Required when filtering by
+            nonempty phraseIds, conceptClusterIds or phraseText; omit for document-only reads.
+            The corpus must unambiguously identify the graph context, not default to the source or index.
+          schema:
+            type: string
+            minLength: 1
         - name: name
           in: query
           description: Filter documents by name
@@ -101,6 +118,8 @@ paths:
         - $ref: '#/components/parameters/page'
         - $ref: '#/components/parameters/include'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           $ref: '#/components/responses/DocumentPageResponse'
         '401':
@@ -112,8 +131,13 @@ paths:
     put:
       operationId: importDocuments
       summary: Import documents
+      description: |
+        Resolve one destination index once for the import. An allowed destination may not exist yet,
+        subject to existing creation policy; this differs from a disallowed index. Response-only
+        document references do not select the destination and are not required on uploaded documents.
       parameters:
         - $ref: '#/components/parameters/documentDataSource'
+        - $ref: '#/components/parameters/documentIndex'
         - name: language
           in: query
           description: Language of the document sources
@@ -127,6 +151,8 @@ paths:
               items:
                 $ref: '#/components/schemas/Document'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           $ref: '#/components/responses/DocumentImportResponse'
         '401':
@@ -146,8 +172,27 @@ paths:
     get:
       operationId: getSingleDocumentById
       summary: Returns a particular document
+      description: |
+        Use the document's original reference, not the current browsing selection or alias targets.
+        Missing documents must not silently fall back to another index. Graph-offset highlighting
+        through highlightConcepts requires explicit, unambiguous corpusId context, separate from
+        dataSource and index; never infer corpus identity from either. This schema documents the
+        requirement; backend enforcement is pending. Ordinary document reads and highlighting using
+        only caller-provided offsets are unchanged.
       parameters:
         - $ref: '#/components/parameters/documentDataSource'
+        - $ref: '#/components/parameters/documentIndex'
+        - name: corpusId
+          in: query
+          required: false
+          description: |
+            Graph corpus context, separate from dataSource and index. Required for nonempty
+            highlightConcepts, which retrieves graph offsets. Not required for document-only reads
+            or highlighting using only caller-provided offsets. The corpus must unambiguously
+            identify the graph context, not default to the source or index.
+          schema:
+            type: string
+            minLength: 1
         - name: highlightConcepts
           in: query
           description: |
@@ -165,6 +210,8 @@ paths:
             $ref: '#/components/schemas/StringArray'
         - $ref: '#/components/parameters/include'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           $ref: '#/components/responses/Document'
         '401':
@@ -178,13 +225,19 @@ paths:
   '/document/query/{organisationId}/{repositoryId}/{queryId}':
     get:
       operationId: getDocumentsForQuery
-      summary: Get all document ids that were found in a query
+      summary: Get a page of documents found in a query
+      description: |
+        Restore the concept query's persisted source/index and original result context; no index
+        override is accepted. Historical results must not be rebound to current alias targets.
+        Unresolvable historical scope requires an explicit migration choice or an unavailable result.
       parameters:
         - $ref: '#/components/parameters/organisationId'
         - $ref: '#/components/parameters/repositoryId'
         - $ref: '#/components/parameters/queryId'
         - $ref: '#/components/parameters/page'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           $ref: '#/components/responses/DocumentPageResponse'
         '401':
@@ -363,11 +416,16 @@ paths:
     get:
       operationId: getPhrasesByDocumentId
       summary: Searches for phrases that are contained in a specific document. Use the query parameters to filter the result.
+      description: Use the concrete originating index from the document reference, not the current browsing selection. Resolve graph corpus context separately; ambiguity is an error, not a search across all corpora.
       parameters:
         - $ref: '#/components/parameters/documentDataSource'
+        - $ref: '#/components/parameters/documentIndex'
+        - $ref: '#/components/parameters/documentCorpusId'
         - $ref: '#/components/parameters/phraseText'
         - $ref: '#/components/parameters/page'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           $ref: '#/components/responses/PhrasePageResponse'
         '401':
@@ -468,10 +526,15 @@ paths:
     get:
       operationId: getConceptClusterByDocumentId
       summary: Returns concept clusters for a specific document.
+      description: Use the concrete originating index from the document reference, not the current browsing selection. Resolve graph corpus context separately; ambiguity is an error, not a search across all corpora.
       parameters:
         - $ref: '#/components/parameters/documentDataSource'
+        - $ref: '#/components/parameters/documentIndex'
+        - $ref: '#/components/parameters/documentCorpusId'
         - $ref: '#/components/parameters/page'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           $ref: '#/components/responses/ConceptClusterPageResponse'
         '401':
@@ -503,6 +566,11 @@ paths:
         - conceptPipeline
     post:
       operationId: startConceptGraphPipeline
+      description: |
+        Server input binds dataSourceId and one index, with the same semantics as the JSON start's
+        dataSource/index parameters. ZIP ingestion does not require an Elasticsearch selection.
+        Conflicting supplied input settings are errors. A resumed pipeline retains its original
+        source/index binding; different input must not silently reuse cached artifacts.
       summary: |
         Initialises a complete pipeline with all steps 'preprocessing', 'embedding', 'clustering' and 'graph creation'.
         You can provide optional configuration files via the properties 'data', 'labels', 'dataConfig', 'embeddingConfig', 'clusteringConfig' and 'graphConfig'.
@@ -513,6 +581,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ConceptPipelineRequest'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           description: A short summary of the graphs created by this pipeline.
           content:
@@ -533,6 +603,14 @@ paths:
         - conceptPipeline
     put:
       operationId: startConceptGraphPipelineWithJson
+      description: |
+        Server input is selected by dataSource and index, not payload name or pipeline ID.
+        Conflicting supplied payload/input settings are errors, not silent precedence. The body
+        remains the existing JSON-formatted string. Resume retains the original source/index binding;
+        different input must not silently reuse cached artifacts. Binding persistence is a backend obligation.
+      parameters:
+        - $ref: '#/components/parameters/pipelineDataSource'
+        - $ref: '#/components/parameters/documentIndex'
       summary: |
         Initialises a complete pipeline with all steps 'preprocessing', 'embedding', 'clustering' and 'graph creation'.
         Doesn't support file uploading; configuration is done via json body.
@@ -543,6 +621,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ConceptPipelineConfigRequest'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '200':
           description: A short summary of the graphs created by this pipeline.
           content:
@@ -611,6 +691,36 @@ paths:
       responses:
         '202':
           description: Pipeline has been deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - conceptPipeline
+  '/concept_pipeline/{pipelineId}/input':
+    get:
+      operationId: getConceptGraphPipelineInput
+      summary: Returns the stored server input binding for a pipeline.
+      description: |
+        Returns only the persisted server input binding of the selected stored pipeline, not a
+        default configuration. A missing pipeline or unavailable, missing, malformed or non-server
+        binding returns 404. Never infer a binding from the pipeline ID or process name.
+        The response contains no configuration, name, language, credentials or transport settings.
+      parameters:
+        - name: pipelineId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The stored server input binding.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConceptGraphPipelineInput'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -887,6 +997,123 @@ paths:
           $ref: '#/components/responses/UnexpectedError'
       tags:
         - query
+  '/query_expansion/data_source/{dataSourceId}/config':
+    get:
+      operationId: getDataSourceQueryExpansionConfig
+      summary: Returns whether query expansion is enabled for a document data source.
+      description: |
+        Returns frontend-safe query-expansion capability metadata configured for the selected data source.
+        Concept Graphs owns semantic profiles/relations; TOP only exposes whether the data source has query expansion enabled.
+      parameters:
+        - name: dataSourceId
+          in: path
+          description: The ID of the data source.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Query-expansion capability metadata for the data source.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryExpansionEffectiveConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
+  '/query_expansion/profiles':
+    get:
+      operationId: getQueryExpansionProfiles
+      summary: Lists Concept Graphs query-expansion profiles.
+      description: Returns safe semantic query-expansion profile metadata from the backend-mediated Concept Graphs integration.
+      responses:
+        '200':
+          description: Available query-expansion profiles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QueryExpansionProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
+  '/query_expansion/profiles/{profileName}':
+    get:
+      operationId: getQueryExpansionProfile
+      summary: Returns Concept Graphs query-expansion profile metadata.
+      parameters:
+        - name: profileName
+          in: path
+          description: Query-expansion profile name.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Query-expansion profile metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryExpansionProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
+  '/query_expansion/data_source/{dataSourceId}':
+    post:
+      operationId: expandQueryForDataSource
+      summary: Generates Concept Graphs query-expansion candidates and TOP entity drafts for a document data source.
+      description: |
+        Backend-mediated query expansion. The frontend supplies only semantic/user choices and the selected Concept Graphs profile; backend injects server-side LLM settings and compiles TOP entity drafts using centralized TOP relation strategies.
+      parameters:
+        - name: dataSourceId
+          in: path
+          description: The ID of the document data source.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueryExpansionRequest'
+      responses:
+        '200':
+          description: Query-expansion response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryExpansionResponse'
+        '400':
+          description: Invalid query-expansion request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      tags:
+        - queryExpansion
   '/{organisationId}':
     summary: Represents an organisation.
     parameters:
@@ -1311,6 +1538,7 @@ paths:
     get:
       operationId: exportRepository
       summary: Exports a repository with the specified converter.
+      description: Exported concept queries must preserve their selected source/index and any original result context supported by the converter.
       responses:
         '200':
           description: Export result.
@@ -1335,6 +1563,7 @@ paths:
     post:
       operationId: importRepository
       summary: Imports data with the specified converter to a repository.
+      description: Preserve imported concept queries' selected source/index. Missing historical scope requires explicit migration before import; never silently rebind saved results.
       requestBody:
         required: true
         content:
@@ -1380,6 +1609,12 @@ paths:
         - query
     post:
       operationId: enqueueQuery
+      description: |
+        Concept query creation/execution must resolve and persist exactly one authorized source/index.
+        The client must supply index even when only one choice is configured. Reject missing, blank,
+        invalid or ambiguous choices.
+        Preserve this scope on any subsequent query update or execution; do not silently search all
+        indices or select the first. Phenotype queries do not require a document index.
       summary: |
         Enqueue a new query. You can get the query result with a GET request to the getQueryResult path. The ID property of the provided query object is used as identifier throughout the life-cycle of the query.
       requestBody:
@@ -1390,6 +1625,8 @@ paths:
             schema:
               $ref: '#/components/schemas/Query'
       responses:
+        '400':
+          $ref: '#/components/responses/InvalidDocumentSelection'
         '201':
           description: The query was enqueued successfully.
           content:
@@ -1476,6 +1713,7 @@ paths:
     get:
       operationId: downloadQueryResult
       summary: Download the result of a particular query by ID.
+      description: Concept results retain their original query source/index context. IDs alone are not portable document references; result-record/CSV identity migration is separate work.
       responses:
         '200':
           description: The query result as ZIP file.
@@ -1500,6 +1738,12 @@ paths:
     get:
       operationId: getQueryResultIds
       summary: Get the resulting ids (e.g. documents) of a particular query by ID.
+      description: |
+        This generic map is unchanged. Concept document IDs are scoped by the persisted query binding
+        and original result context, not portable document references. Historical results must not
+        be rebound to current alias targets. An alias spanning indices with duplicate document IDs
+        cannot be represented faithfully by this map; supported alias constraints or a richer result
+        contract require a separate decision. Do not silently merge colliding IDs.
       responses:
         '200':
           description: Map of document ids to a list of offsets where entities were found.
@@ -2102,6 +2346,42 @@ components:
       description: Filter by data type.
       schema:
         $ref: '#/components/schemas/DataType'
+    documentCorpusId:
+      name: corpusId
+      in: query
+      description: |
+        Graph corpus context, distinct from data source, document index and pipeline ID. If omitted,
+        resolve unambiguously through a persisted pipeline binding or reject the request. Do not
+        search all corpora or infer corpus identity from source/index naming.
+      schema:
+        type: string
+        minLength: 1
+    documentIndex:
+      name: index
+      in: query
+      required: true
+      description: |
+        One explicit document index. Browsing, import and pipeline starts select an authorized
+        configured index or alias; exact-document lookups use the concrete originating index from
+        the document reference, not the current UI selection. Omission is an error even when only
+        one choice is configured. Empty, whitespace-only, invalid or disallowed values are errors.
+        No arrays, repeated selections, comma-list interpretation, wildcard expansion or fallback.
+        Selection validation and authorization are backend obligations. For exact references,
+        authorize the concrete index under source access rules even when discovery lists an alias.
+        A client-supplied reference alone grants no access. Alias rollover authorization needs a
+        backend policy; never silently redirect to current targets.
+      schema:
+        $ref: '#/components/schemas/DocumentIndex'
+    pipelineDataSource:
+      name: dataSource
+      in: query
+      description: |
+        Source ID for server-backed pipeline input, equivalent to multipart dataSourceId. Must resolve
+        explicitly or through an unambiguous existing source context; never infer it from payload name
+        or pipeline ID. Conflicting input settings are errors. Not globally required for uploads.
+      schema:
+        type: string
+        minLength: 1
     documentDataSource:
       name: dataSource
       in: query
@@ -2654,16 +2934,30 @@ components:
                 type: array
                 items:
                   title: NodeDocuments
+                  description: |
+                    A graph document with exactly one complete provenance variant. id remains the
+                    existing business/display ID, separate from the provenance documentId.
+                    Whitespace-only reference components must be rejected at runtime without
+                    silently trimming or rewriting identities.
                   type: object
                   properties:
                     id:
                       type: string
+                    reference:
+                      $ref: '#/components/schemas/DocumentReference'
+                    uploadReference:
+                      $ref: '#/components/schemas/UploadReference'
                     offsets:
                       type: array
                       items:
                         type: array
                         items:
                           type: integer
+                  oneOf:
+                    - required:
+                        - reference
+                    - required:
+                        - uploadReference
     ConceptGraphManagerStatus:
       type: object
       properties:
@@ -2684,6 +2978,39 @@ components:
           $ref: '#/components/schemas/PipelineResponseStatus'
       required:
         - pipelineId
+    ConceptGraphPipelineInput:
+      description: |
+        Public stored server input binding only. All fields are required and nonblank; do not
+        silently trim or rewrite identities. Binding equality identifies the persisted selection,
+        not a snapshot or unchanged alias membership, pipeline completion or corpus readiness.
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          minLength: 1
+          enum:
+            - server
+        dataSourceId:
+          description: The persisted document data source ID.
+          type: string
+          minLength: 1
+          pattern: '\S'
+        index:
+          description: |
+            The persisted selected index or alias, not the concrete originating index of every
+            document. Exact document identity continues to use DocumentReference.
+          type: string
+          minLength: 1
+          pattern: '\S'
+      required:
+        - kind
+        - dataSourceId
+        - index
+      example:
+        kind: server
+        dataSourceId: clinical
+        index: reports-current
     ConceptGraphPipelineStatus:
       type: object
       properties:
@@ -3260,8 +3587,15 @@ components:
       description: |
         Represents a concept search query.
         A concept query references exactly one entity and specifies a language to search for.
+        The client must supply one authorized index for creation/execution; persist that selection.
+        Historical queries without index require explicit migration before conforming to this contract.
+        Never infer a sole choice, search all indices or take the first. Retain original result
+        context across alias changes; storing
+        only an alias name does not preserve historical scope. This persistence is a backend obligation.
       type: object
       properties:
+        index:
+          $ref: '#/components/schemas/DocumentIndex'
         entityId:
           description: The ID of the entity this query is performed with.
           type: string
@@ -3273,6 +3607,7 @@ components:
         - $ref: '#/components/schemas/Query'
       required:
         - entityId
+        - index
     QueryResult:
       description: Result of a query. It might indicate that the query has not finished yet or has failed.
       type: object
@@ -3328,6 +3663,19 @@ components:
           description: ID of the data source.
           type: string
           example: example_data_source
+        indices:
+          description: |
+            Authorized configured index/alias choices for document/concept sources, not a current
+            selection. Optional for phenotype/non-document sources. Discovery and execution must
+            respect source access; do not expose endpoints, ports, credentials or adapter configuration.
+            Names must not be whitespace-only (validated by the backend).
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/DocumentIndex'
+          example:
+            - documents
+            - archive
         title:
           description: Human-readable title of the data source.
           type: string
@@ -3341,6 +3689,303 @@ components:
       required:
         - id
         - queryType
+    QueryExpansionEffectiveConfig:
+      description: |
+        Safe public query-expansion capability metadata effective for a document data source.
+        Concept Graphs owns semantic profiles/relations. TOP-specific relation strategies and executable query behavior are intentionally not exposed.
+      type: object
+      properties:
+        enabled:
+          description: Whether query expansion is enabled for this data source.
+          type: boolean
+          example: true
+        profile:
+          description: Deprecated legacy data-source profile reference. Profiles are selected by the caller and owned by Concept Graphs.
+          type: string
+          example: medical_de
+        relations:
+          description: Deprecated legacy effective relation metadata. Relation metadata is provided by Concept Graphs profiles.
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionRelation'
+      required:
+        - enabled
+    QueryExpansionRelation:
+      description: Semantic Concept Graphs query-expansion relation available for a data source.
+      type: object
+      properties:
+        id:
+          description: Stable semantic relation ID.
+          type: string
+          example: treated_by
+        label:
+          description: Human-readable relation label.
+          type: string
+          example: Treated by
+        description:
+          description: Human-readable relation description.
+          type: string
+          example: A diagnosis may be treated by a medication or procedure.
+        sourceCategories:
+          description: Profile category IDs allowed as relation sources.
+          type: array
+          items:
+            type: string
+          example:
+            - diagnosis
+        targetCategories:
+          description: Profile category IDs allowed as relation targets.
+          type: array
+          items:
+            type: string
+          example:
+            - medication
+            - procedure
+      required:
+        - id
+        - sourceCategories
+        - targetCategories
+    QueryExpansionProfileCategory:
+      description: Semantic category available in a Concept Graphs query-expansion profile.
+      type: object
+      properties:
+        id:
+          type: string
+          example: symptom
+        label:
+          description: Human-readable category label.
+          type: string
+          example: Symptom
+        description:
+          type: string
+      required:
+        - id
+        - label
+        - description
+    QueryExpansionProfile:
+      description: Safe semantic Concept Graphs query-expansion profile metadata.
+      type: object
+      properties:
+        name:
+          type: string
+          example: medical_de
+        languageName:
+          type: string
+          example: Deutsch
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionProfileCategory'
+        defaultCategories:
+          type: array
+          items:
+            type: string
+        defaultRelations:
+          description: Semantic relation IDs used by default when pre-populating query-expansion mappings.
+          type: array
+          items:
+            type: string
+          example:
+            - may_indicate
+            - treated_by
+            - investigated_by
+            - confirmed_by
+        relations:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionRelation'
+      required:
+        - name
+        - categories
+        - defaultCategories
+        - defaultRelations
+        - relations
+    QueryExpansionRelationMapping:
+      description: Frontend-selected semantic relation/category mapping used for query expansion.
+      type: object
+      properties:
+        relationId:
+          type: string
+          example: may_indicate
+        sourceCategoryIds:
+          type: array
+          items:
+            type: string
+          example:
+            - symptom
+        targetCategoryIds:
+          type: array
+          items:
+            type: string
+          example:
+            - diagnosis
+      required:
+        - relationId
+        - sourceCategoryIds
+        - targetCategoryIds
+    QueryExpansionRequest:
+      description: Frontend-safe query-expansion request. Backend validates the selected profile, injects allowed relation definitions and LLM settings, and compiles TOP entity drafts using centralized relation strategies.
+      type: object
+      properties:
+        term:
+          type: string
+          minLength: 1
+          example: Myokardinfarkt
+        sourceConceptId:
+          description: Existing TOP source concept ID used when generating TOP entity drafts.
+          type: string
+        profileName:
+          description: Concept Graphs query-expansion profile selected by the caller.
+          type: string
+          example: medical_de
+        language:
+          type: string
+          default: en
+          example: de
+        categories:
+          type: array
+          items:
+            type: string
+        relationMappings:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionRelationMapping'
+        limitPerCategory:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+      required:
+        - term
+        - profileName
+    QueryExpansionEvidence:
+      type: object
+      properties:
+        source:
+          type: string
+        matchedTerm:
+          type: string
+        score:
+          type: number
+          format: float
+        relation:
+          type: string
+        sourceId:
+          type: string
+        metadata:
+          type: object
+      required:
+        - source
+        - matchedTerm
+        - score
+    QueryExpansionCandidate:
+      type: object
+      properties:
+        term:
+          type: string
+        category:
+          type: string
+        status:
+          type: string
+          enum:
+            - grounded
+            - partially_grounded
+            - llm_only
+            - rejected
+        confidence:
+          type: number
+          format: float
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionEvidence'
+        rationale:
+          type: string
+      required:
+        - term
+        - category
+        - status
+        - confidence
+    QueryExpansionConcept:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        category:
+          type: string
+        terms:
+          type: array
+          items:
+            type: string
+        metadata:
+          type: object
+      required:
+        - id
+        - label
+        - category
+    QueryExpansionSemanticRelation:
+      type: object
+      properties:
+        sourceConceptId:
+          type: string
+        relation:
+          type: string
+        targetConceptId:
+          type: string
+        confidence:
+          type: number
+          format: float
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionEvidence'
+        metadata:
+          type: object
+      required:
+        - sourceConceptId
+        - relation
+        - targetConceptId
+    QueryExpansionGeneratedEntityDrafts:
+      description: TOP entity drafts compiled by the backend using centralized TOP query-expansion relation strategies.
+      type: object
+      properties:
+        singleConcepts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SingleConcept'
+        compositeConcepts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompositeConcept'
+    QueryExpansionResponse:
+      type: object
+      properties:
+        term:
+          type: string
+        language:
+          type: string
+        expansions:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/QueryExpansionCandidate'
+        concepts:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionConcept'
+        relations:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryExpansionSemanticRelation'
+        generatedEntityDrafts:
+          $ref: '#/components/schemas/QueryExpansionGeneratedEntityDrafts'
+      required:
+        - term
+        - language
+        - expansions
     ProjectionEntry:
       description: Single entry of a projection select list.
       type: object
@@ -3423,9 +4068,63 @@ components:
         graphDB:
           type: integer
           format: int64
-    Document:
+    DocumentIndex:
+      description: |
+        One nonblank document index or alias name, never an array or search expression. minLength
+        rejects empty strings; the backend must reject whitespace-only values without silently
+        trimming identities, validate selection against authorized configuration and resolve aliases.
+      type: string
+      minLength: 1
+      example: documents
+    DocumentReference:
+      description: |
+        Exact original document identity. index is the concrete backing index, which may differ
+        from a selected alias. All fields must be nonblank; whitespace-only validation and source
+        authorization are backend obligations. Do not silently trim or rewrite identities.
       type: object
       properties:
+        dataSourceId:
+          type: string
+          minLength: 1
+        index:
+          $ref: '#/components/schemas/DocumentIndex'
+        documentId:
+          type: string
+          minLength: 1
+      required:
+        - dataSourceId
+        - index
+        - documentId
+      example:
+        dataSourceId: example_data_source
+        index: documents-000001
+        documentId: doc-1
+    UploadReference:
+      description: |
+        Exact retained upload document identity. Both fields must be nonblank; whitespace-only
+        validation is a runtime obligation. Do not silently trim or rewrite identities.
+      type: object
+      properties:
+        uploadId:
+          type: string
+          minLength: 1
+        documentId:
+          type: string
+          minLength: 1
+      required:
+        - uploadId
+        - documentId
+    Document:
+      description: |
+        A document shared by responses and import payloads. Responses must populate reference once
+        backend migration is complete; its documentId must equal id. Reference remains optional and
+        read-only so uploads need no provenance; their destination comes from operation selection.
+      type: object
+      properties:
+        reference:
+          readOnly: true
+          allOf:
+            - $ref: '#/components/schemas/DocumentReference'
         id:
           type: string
         text:
@@ -3485,8 +4184,12 @@ components:
           description: Unique identifier of the pipeline.
           type: string
         dataSourceId:
-          description: 'ID of the data source, the pipeline is issued for.'
+          description: Source ID for server-backed input, equivalent to the JSON start's dataSource parameter. Must resolve for server input; not required for ZIP ingestion. Never infer it from pipelineId.
           type: string
+        index:
+          description: One explicit server input index or alias; always required at runtime for server-backed input, even with one configured choice. Schema-optional only for ZIP ingestion, where it is irrelevant. Reject conflicting supplied input settings.
+          allOf:
+            - $ref: '#/components/schemas/DocumentIndex'
         skipPresent:
           description: 'If a pipeline with the specified ID already exists, intermediate pipeline steps will be picked up.'
           type: boolean
@@ -3733,6 +4436,19 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ConceptGraphManagerStatus'
+    InvalidDocumentSelection:
+      description: |
+        Missing required selection; empty, whitespace-only, invalid or disallowed index; conflicting
+        source/index input or resume binding; or ambiguous graph corpus context. An allowed but
+        nonexistent import destination is subject to creation policy, not automatically disallowed.
+        Runtime validation, authorization and binding persistence require backend implementation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 400
+            message: Select one authorized document index.
     NotFound:
       description: The specified resource was not found.
       content:
@@ -3859,6 +4575,8 @@ tags:
     externalDocs:
       description: Find out more about queries
       url: 'https://github.com/Onto-Med/top-phenotypic-query'
+  - name: queryExpansion
+    description: Backend-mediated semantic query expansion and Concept Graphs profile metadata
   - name: document
     description: Everything about documents
   - name: phrase

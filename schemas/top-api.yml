@@ -301,32 +301,79 @@ paths:
           type: string
     get:
       operationId: poseQuestionToRAG
+      description: >
+        Questions the compatible indexed process corpus without a document allowlist (scope corpus).
+        Execution revalidates readiness and current authorization. Success follows RAGAnswer;
+        failures are non-2xx errors, never successful answers containing error text.
       responses:
         '200':
-          description: An answer with some additional info
+          description: An answer with typed retrieved-passage citations
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/RAGAnswer'
+        '400':
+          $ref: '#/components/responses/InvalidRAGQuestion'
+        '404':
+          $ref: '#/components/responses/RAGProcessNotFound'
+        '409':
+          $ref: '#/components/responses/RAGExecutionIncompatible'
         default:
           $ref: '#/components/responses/UnexpectedError'
       tags:
         - rag
     post:
       operationId: poseQuestionToRAGWithFilter
+      description: >
+        Questions either the process corpus or the exact document allowlist specified by RAGFilter.
+        Before documents-scope submission, clients require RAGStatus.active and
+        supportsExactDocumentScope to be true; otherwise disable restricted submission, never
+        silently fall back to corpus scope. Execution revalidates readiness, support and current
+        authorization. All LLM context and returned metadata must obey the restriction, not only
+        displayed citations. Failures are non-2xx errors, never successful answers containing error text.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/RAGFilter'
+            examples:
+              documents:
+                summary: Exact original document allowlist
+                value:
+                  scope: documents
+                  documentReferences:
+                    - dataSourceId: source-a
+                      index: documents-000001
+                      documentId: doc-1
+              emptyDocuments:
+                summary: No sources, without retrieval or LLM invocation
+                value:
+                  scope: documents
+                  documentReferences: []
+              corpus:
+                summary: Explicit unrestricted process corpus
+                value:
+                  scope: corpus
       responses:
         '200':
-          description: An answer with some additional info
+          description: An answer with typed retrieved-passage citations
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/RAGAnswer'
+        '400':
+          $ref: '#/components/responses/InvalidRAGQuestion'
+        '404':
+          $ref: '#/components/responses/RAGProcessNotFound'
+        '409':
+          $ref: '#/components/responses/RAGExecutionIncompatible'
+        '413':
+          description: Actual request payload exceeds the configured size limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           $ref: '#/components/responses/UnexpectedError'
       tags:
@@ -580,6 +627,9 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/ConceptPipelineRequest'
+            encoding:
+              index:
+                contentType: text/plain
       responses:
         '400':
           $ref: '#/components/responses/InvalidDocumentSelection'
@@ -733,6 +783,12 @@ paths:
     get:
       operationId: getConceptGraphPipelineConfiguration
       summary: Returns either a default configuration or the configuration for a specific pipeline if an ID is given
+      description: >
+        Omitting pipelineId returns language-specific editing defaults, which have no persisted
+        input binding. Supplying pipelineId loads a stored configuration and requires its valid
+        persisted input binding; missing legacy bindings must not be replaced with defaults or
+        inferred from the current source selection. Returns only the config object, not the
+        internal name, language or input envelope.
       parameters:
         - name: pipelineId
           in: query
@@ -4188,8 +4244,9 @@ components:
           type: string
         index:
           description: One explicit server input index or alias; always required at runtime for server-backed input, even with one configured choice. Schema-optional only for ZIP ingestion, where it is irrelevant. Reject conflicting supplied input settings.
-          allOf:
-            - $ref: '#/components/schemas/DocumentIndex'
+          # Keep this scalar inline: composed scalar models become JSON Blob parts in generated clients.
+          type: string
+          minLength: 1
         skipPresent:
           description: 'If a pipeline with the specified ID already exists, intermediate pipeline steps will be picked up.'
           type: boolean
@@ -4245,29 +4302,131 @@ components:
             A map where the key states the ES field where the actual text is stored.
             The value is the field the concept graphs api references for where it expects the textual content (i.e.: 'content').
           type: object
+    RAGScope:
+      description: Corpus-wide retrieval or retrieval restricted to an exact document allowlist.
+      type: string
+      enum:
+        - corpus
+        - documents
     RAGAnswer:
-      description: Stores the written answer as well as some additional information.
+      description: >
+        Successful answer for both question methods. Citations identify trusted retrieved passages
+        supplied as LLM context, not proof that an answer claim is supported. Outcome no_sources
+        means no usable retrieved passages, not insufficient claim support: return citations [] and
+        a deterministic human-readable answer without invoking the LLM. A nonempty allowlist may
+        require restricted retrieval to establish that no usable passages exist.
       type: object
+      required:
+        - answer
+        - scope
+        - retrievalOutcome
+        - citations
       properties:
         answer:
           description: Simple plain text
           type: string
-        info:
-          description: JSON formatted string
+        scope:
+          $ref: '#/components/schemas/RAGScope'
+        retrievalOutcome:
+          description: Whether usable source passages were found; not a grounding or correctness verdict.
           type: string
-    RAGFilter:
-      description: Filter the question to the RAG system for document ids
-      type: object
-      properties:
-        docIds:
-          description: The ids of the documents
+          enum:
+            - sources_found
+            - no_sources
+        citations:
+          description: >
+            Trusted retrieved-passage metadata, never LLM-generated identity. In documents scope,
+            every returned passage must have a trustworthy reference in the submitted allowlist;
+            missing or ambiguous provenance is a 409 execution incompatibility, not a successful
+            unbound citation. Multiple passages may reference the same document. Later absence of
+            an original document can independently cause viewer 404, not question-time 404.
           type: array
           items:
-            type: string
-    RAGStatus:
-      description: The status of a RAG component
+            $ref: '#/components/schemas/RAGCitation'
+      example:
+        answer: No source passages are available for this question.
+        scope: documents
+        retrievalOutcome: no_sources
+        citations: []
+    RAGCitation:
+      description: >
+        One retrieved passage. Server validation makes reference and uploadReference mutually
+        exclusive. Omitting both is permitted only when provenance is actually unavailable in corpus
+        scope; display such citations as non-openable. Never fabricate provenance from a bare ID,
+        current UI selection or LLM output. Upload provenance does not make uploads valid allowlist inputs.
       type: object
+      required:
+        - id
       properties:
+        id:
+          description: Server-assigned passage key, validated nonblank at runtime and unique within this response, not a global document ID.
+          type: string
+          minLength: 1
+        marker:
+          description: >
+            Nonblank literal answer placeholder, for example [1], only when the server has validated
+            its association with this citation. This validates marker association, not semantic claim support.
+          type: string
+          minLength: 1
+          example: '[1]'
+        reference:
+          $ref: '#/components/schemas/DocumentReference'
+        uploadReference:
+          $ref: '#/components/schemas/UploadReference'
+        documentName:
+          description: Trusted plain-text source name, never an identity or lookup key.
+          type: string
+        snippet:
+          description: Plain retrieved passage text, not HTML.
+          type: string
+    RAGFilter:
+      description: >
+        Explicit retrieval scope. Runtime validation requires documents scope to include a present,
+        non-null documentReferences array; [] is valid and immediately returns no_sources without
+        retrieval or LLM invocation. Corpus scope forbids documentReferences, even empty or null.
+        Missing or unknown scope, unknown restriction fields, malformed arrays/references and blank
+        identity strings are rejected with 400. Deduplicate by the exact
+        (dataSourceId, index, documentId) tuple without trimming or rewriting identities.
+
+        Effective sources are the compatible indexed process corpus intersected with this exact
+        allowlist. Authorized, compatible references not indexed contribute nothing; do not require
+        every allowed document to be indexed or fetch each original live document. Reject unauthorized,
+        provenance-ambiguous or binding-incompatible references. Compatibility uses verified ingestion
+        and index provenance plus applicable current authorization; historical provenance never
+        overrides revoked access. DocumentReference.index is concrete whereas the process input index
+        may be an alias: direct equality is not required and persisted alias binding does not freeze
+        membership. Exact identities must survive splitting, indexing and grouping without collisions.
+        Never remap, truncate, broaden or fall back to unrestricted retrieval. Configured payload or
+        reference-cardinality limits must reject explicitly with 400 or 413, never truncate.
+        Conditional rules and provenance checks require server implementation, not just generated validation.
+      type: object
+      additionalProperties: false
+      required:
+        - scope
+      properties:
+        scope:
+          $ref: '#/components/schemas/RAGScope'
+        documentReferences:
+          description: Exact allowed original server documents; uploads are not accepted here.
+          type: array
+          items:
+            $ref: '#/components/schemas/DocumentReference'
+    RAGStatus:
+      description: >
+        Status of a RAG component. supportsExactDocumentScope is required in both 200 and 404
+        responses; for an unknown process it is false. The flag does not confer permissions or
+        establish consistency across mixed old/new serving instances.
+      type: object
+      required:
+        - supportsExactDocumentScope
+      properties:
+        supportsExactDocumentScope:
+          description: >
+            True only when the process/index and all forwarding layers safely enforce exact document
+            scope end to end, including trusted provenance and fail-closed validation; never infer
+            support from an image version. False disables restricted submission, not an automatic
+            unrestricted fallback. Execution must revalidate support, readiness and current authorization.
+          type: boolean
         name:
           type: string
         active:
@@ -4449,6 +4608,30 @@ components:
           example:
             code: 400
             message: Select one authorized document index.
+    InvalidRAGQuestion:
+      description: >
+        Invalid question parameters or malformed, conflicting or incompatible restriction input,
+        including missing/unknown scope, unknown restriction fields, blank identities or configured
+        reference-cardinality limit excess. Authorization failures remain subject to applicable
+        authorization errors; never silently ignore a rejected restriction.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RAGProcessNotFound:
+      description: Process not found; not used for process unreadiness or an unavailable citation original.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RAGExecutionIncompatible:
+      description: >
+        Process is not ready, exact scope is unsupported, or provenance/index contract is incompatible.
+        Incompatible indices require an explicit compatible rebuild, never an automatic fallback.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     NotFound:
       description: The specified resource was not found.
       content:
